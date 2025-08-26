@@ -1,0 +1,91 @@
+services:
+  db:
+    user: "${UID:-1000}:${GID:-1000}"
+    image: mariadb:10.11
+    restart: unless-stopped
+    # ports:
+    #   - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_USER: db
+      MYSQL_PASSWORD: db
+      MYSQL_DATABASE: db
+    volumes:
+      - ./_docker/mysql/mariadb.cnf:/etc/mysql/mariadb.cnf
+      - ./_docker/mysql/conf.d:/etc/mysql/conf.d
+      - ./_data/mysql:/var/lib/mysql
+
+  php:
+    build:
+      args:
+        USER_ID: ${UID:-1000}
+        GROUP_ID: ${GID:-1000}
+      context: .
+      dockerfile: ./_docker/php/Dockerfile
+    restart: unless-stopped
+    volumes:
+      - ./:/var/www/html
+      - ./_docker/php/php.ini:/usr/local/etc/php/php.ini
+      - ./_docker/php/www.conf:/usr/local/etc/php-fpm.d/www.conf
+      - ./_docker/php/entrypoint.sh:/usr/local/bin/entrypoint.sh
+      - ./_docker/supervisor/conf.d:/etc/supervisor/conf.d
+    tmpfs:
+      - /tmp:noexec,nosuid,size=100m
+      - /var/tmp:noexec,nosuid,size=50m
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - db
+    #   - redis
+
+  nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "8000:80"
+    volumes:
+      - ./:/var/www/html
+      - ./_docker/nginx/conf.d:/etc/nginx/conf.d
+    depends_on:
+      - php
+
+  redis:
+    image: redis:alpine
+    restart: unless-stopped
+    # ports:
+    #   - "6379:6379"
+
+  phpmyadmin:
+    image: phpmyadmin/phpmyadmin
+    restart: unless-stopped
+    ports:
+      - "8037:80"
+    environment:
+      PMA_HOST: db
+      UPLOAD_LIMIT: 500M
+      MAX_EXECUTION_TIME: 600
+    depends_on:
+      - db
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.18.3
+    environment:
+      - ELASTIC_PASSWORD=$ELASTICSEARCH_PASS
+      - xpack.security.enabled=true
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - xpack.ml.enabled=false
+      - "ES_JAVA_OPTS=-Xms1g -Xmx1g"
+      - "http.max_content_length=1600mb"
+      - "indices.breaker.request.limit=1600mb"
+    restart: unless-stopped
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - ./_docker/elasticsearch/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml
+      - ./_data/elasticsearch:/usr/share/elasticsearch/data
